@@ -93,7 +93,7 @@ export function weights(src: Source) {
 export type Weights = ReturnType<typeof weights>;
 export function limits(k: Key, w: Weights) {
   const f =
-    k === "length" ? 0.18 : k === "cup" ? 0.025 : k === "width" ? 0.055 : 0.042;
+    k === "length" ? 0.5 : k === "cup" ? 0.1 : k === "width" ? 0.18 : 0.15;
   return Math.max(0.1, Math.floor(w.L * f * 10) / 10);
 }
 export function deform(src: Source, w: Weights, a: Fit, scale = 1) {

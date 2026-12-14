@@ -174,7 +174,7 @@ function ScaleSlider({
   const [text, setText] = useState<string>();
   const pct = Math.round(value * 1000) / 10;
   const clamp = (p: number) =>
-    Math.round(Math.max(20, Math.min(300, p)) * 10) / 1000;
+    Math.round(Math.max(5, Math.min(800, p)) * 10) / 1000;
   return (
     <div
       className="param param-scale"
@@ -229,16 +229,16 @@ function ScaleSlider({
       </div>
       <input
         type="range"
-        min={20}
-        max={300}
+        min={5}
+        max={800}
         step={1}
-        value={Math.min(300, Math.max(20, Math.round(pct)))}
+        value={Math.min(800, Math.max(5, Math.round(pct)))}
         aria-label="等比缩放"
         onChange={(e) => onChange(clamp(e.target.valueAsNumber))}
         onDoubleClick={() => onChange(1)}
         style={
           {
-            "--v": ((Math.min(300, Math.max(20, pct)) - 20) / 280) * 100 + "%",
+            "--v": ((Math.min(800, Math.max(5, pct)) - 5) / 795) * 100 + "%",
           } as React.CSSProperties
         }
       />
@@ -446,8 +446,8 @@ export function Remix() {
       const nextScale =
         typeof a.scale === "number" &&
         Number.isFinite(a.scale) &&
-        a.scale >= 0.2 &&
-        a.scale <= 3
+        a.scale >= 0.05 &&
+        a.scale <= 8
           ? a.scale
           : 1;
       load(
