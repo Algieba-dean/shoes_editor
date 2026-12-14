@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+.wrangler/
+.env*
+.dev.vars*
+*.log
+*.stl
+*.3mf
+.DS_Store
