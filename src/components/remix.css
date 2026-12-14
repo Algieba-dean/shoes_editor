@@ -745,6 +745,77 @@ footer span:first-child svg {
     justify-self: end;
   }
 }
+.stage.measuring {
+  cursor: crosshair;
+}
+.measure-badge {
+  position: absolute;
+  display: none;
+  transform: translate(-50%, -140%);
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px #2b140c29;
+}
+.measure-panel {
+  position: absolute;
+  bottom: 68px;
+  left: 24px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--paper);
+  padding: 8px 12px;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px #30251218;
+  font-size: 13px;
+  color: var(--muted);
+  z-index: 2;
+}
+.measure-panel svg.lucide {
+  color: var(--accent);
+}
+.measure-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.measure-readout strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.measure-readout span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.measure-panel button {
+  height: 26px;
+  padding: 0 7px;
+  font-size: 12px;
+  color: var(--accent);
+}
+.param-scale input[type="range"] {
+  background: linear-gradient(
+      to right,
+      var(--accent) var(--v),
+      #d9d4cb var(--v)
+    )
+    no-repeat center/100% 3px;
+}
+@media (max-width: 760px) {
+  .measure-panel {
+    left: 10px;
+    bottom: 48px;
+    max-width: calc(100% - 20px);
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
 @media (min-width: 761px) and (max-height: 795px) {
   aside {
     padding-top: 18px;

@@ -5,20 +5,52 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { keys, type Key, type Source, type Weights } from "../fit.js";
 export type Camera = "立体" | "侧视" | "俯视" | "后视";
+export type MeasureInfo = {
+  count: 0 | 1 | 2;
+  distance: number;
+  dx: number;
+  dy: number;
+  dz: number;
+};
 export type SceneActions = {
   look: (view: Camera) => void;
   zoom: (ratio: number) => void;
+  clearMeasure: () => void;
 };
+type SurfacePoint = {
+  faceIndex: number;
+  bary: [number, number, number];
+};
+function evalSurfacePoint(g: T.BufferGeometry, pt: SurfacePoint, out: T.Vector3) {
+  const pos = g.getAttribute("position");
+  const idx = g.getIndex();
+  if (!pos || !idx) return false;
+  const base = pt.faceIndex * 3;
+  if (base + 2 >= idx.count) return false;
+  const i0 = idx.getX(base),
+    i1 = idx.getX(base + 1),
+    i2 = idx.getX(base + 2);
+  const [u, v, w] = pt.bary;
+  out.set(
+    pos.getX(i0) * u + pos.getX(i1) * v + pos.getX(i2) * w,
+    pos.getY(i0) * u + pos.getY(i1) * v + pos.getY(i2) * w,
+    pos.getZ(i0) * u + pos.getZ(i1) * v + pos.getZ(i2) * w,
+  );
+  return true;
+}
 export function ShoeStage({
   zones,
   reference,
   src,
   w,
   positions,
+  scale = 1,
   active,
   wire,
+  measure = false,
   actions,
   onRotate,
+  onMeasure,
   onError,
 }: {
   zones: boolean;
@@ -26,18 +58,27 @@ export function ShoeStage({
   src: Source;
   w: Weights;
   positions: Float32Array;
+  scale?: number;
   active: Key | null;
   wire: boolean;
+  measure?: boolean;
   actions: React.MutableRefObject<SceneActions | null>;
   onRotate: () => void;
+  onMeasure?: (info: MeasureInfo | null) => void;
   onError: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
+  const onMeasureRef = useRef(onMeasure);
+  onMeasureRef.current = onMeasure;
   const live = useRef<{
     g: T.BufferGeometry;
     draw: () => void;
     mat: T.MeshStandardMaterial;
     shoe: T.Mesh;
+    syncMeasure: () => void;
+    hideHover: () => void;
   } | null>(null);
   useEffect(() => {
     const el = host.current!;
@@ -81,6 +122,88 @@ export function ShoeStage({
     shoe.castShadow = true;
     shoe.receiveShadow = true;
     scene.add(shoe);
+    // Measurement overlay (attached to shoe so dragging the shoe moves markers with it).
+    const measureGroup = new T.Group();
+    shoe.add(measureGroup);
+    const dotGeo = new T.SphereGeometry(L * 0.012, 16, 12);
+    const dotMat = new T.MeshBasicMaterial({
+      color: 0xab3a26,
+      depthTest: false,
+    });
+    const hoverMat = new T.MeshBasicMaterial({
+      color: 0xd96b30,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const dotA = new T.Mesh(dotGeo, dotMat);
+    const dotB = new T.Mesh(dotGeo, dotMat);
+    const hoverDot = new T.Mesh(dotGeo, hoverMat);
+    dotA.renderOrder = 10;
+    dotB.renderOrder = 10;
+    hoverDot.renderOrder = 10;
+    dotA.visible = false;
+    dotB.visible = false;
+    hoverDot.visible = false;
+    const lineGeo = new T.BufferGeometry().setFromPoints([
+      new T.Vector3(),
+      new T.Vector3(),
+    ]);
+    const lineMat = new T.LineBasicMaterial({
+      color: 0xab3a26,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const measureLine = new T.Line(lineGeo, lineMat);
+    measureLine.renderOrder = 9;
+    measureLine.visible = false;
+    measureLine.frustumCulled = false;
+    measureGroup.add(measureLine, dotA, dotB, hoverDot);
+    let picked: SurfacePoint[] = [];
+    const posA = new T.Vector3();
+    const posB = new T.Vector3();
+    const midPos = new T.Vector3();
+    const syncMeasure = () => {
+      const hasA = picked[0] ? evalSurfacePoint(g, picked[0], posA) : false;
+      const hasB =
+        hasA && picked[1] ? evalSurfacePoint(g, picked[1], posB) : false;
+      dotA.visible = hasA;
+      dotB.visible = hasB;
+      measureLine.visible = hasA && hasB;
+      if (hasA) dotA.position.copy(posA);
+      if (hasB) {
+        dotB.position.copy(posB);
+        lineGeo.setFromPoints([posA, posB]);
+        midPos.copy(posA).add(posB).multiplyScalar(0.5);
+      }
+      const badge = el.querySelector<HTMLElement>("[data-measure-badge]");
+      if (badge) {
+        badge.style.display = hasA && hasB ? "block" : "none";
+        if (hasA && hasB) {
+          badge.textContent = posA.distanceTo(posB).toFixed(2) + " mm";
+        }
+      }
+      if (!hasA) {
+        onMeasureRef.current?.(null);
+      } else if (!hasB) {
+        onMeasureRef.current?.({ count: 1, distance: 0, dx: 0, dy: 0, dz: 0 });
+      } else {
+        onMeasureRef.current?.({
+          count: 2,
+          distance: posA.distanceTo(posB),
+          dx: Math.abs(posB.x - posA.x),
+          dy: Math.abs(posB.y - posA.y),
+          dz: Math.abs(posB.z - posA.z),
+        });
+      }
+    };
+    const clearMeasure = () => {
+      picked = [];
+      hoverDot.visible = false;
+      syncMeasure();
+      draw();
+    };
     const light = new T.DirectionalLight(0xfff1de, 2.0);
     light.position.set(-L, -L, 3 * L);
     light.castShadow = true;
@@ -122,6 +245,10 @@ export function ShoeStage({
     const draw = () => {
       const coords = g.getAttribute("position");
       if (!coords) return;
+      const markerScale = 1 / Math.max(0.4, cam.zoom);
+      dotA.scale.setScalar(markerScale);
+      dotB.scale.setScalar(markerScale);
+      hoverDot.scale.setScalar(markerScale * 0.85);
       renderer.render(scene, cam);
       el.querySelectorAll<HTMLElement>("[data-mark]").forEach((label) => {
         const idx = Number(label.dataset.mark);
@@ -133,6 +260,12 @@ export function ShoeStage({
         label.style.left = 50 + 50 * p.x + "%";
         label.style.top = 50 - 50 * p.y + "%";
       });
+      const badge = el.querySelector<HTMLElement>("[data-measure-badge]");
+      if (badge && measureLine.visible) {
+        const p = midPos.clone().add(shoe.position).project(cam);
+        badge.style.left = 50 + 50 * p.x + "%";
+        badge.style.top = 50 - 50 * p.y + "%";
+      }
     };
     const center = new T.Vector3(0, 0, H * 0.45);
     let free = false;
@@ -168,7 +301,57 @@ export function ShoeStage({
     let drag:
       | { id: number; x: number; y: number; start: T.Vector3 }
       | undefined;
+    let pickDown: { x: number; y: number } | undefined;
+    const va = new T.Vector3(),
+      vb = new T.Vector3(),
+      vc = new T.Vector3(),
+      baryOut = new T.Vector3();
+    function hitSurface(e: PointerEvent): { sp: SurfacePoint; local: T.Vector3 } | null {
+      const rect = canvas.getBoundingClientRect();
+      ray.setFromCamera(
+        new T.Vector2(
+          (2 * (e.clientX - rect.left)) / rect.width - 1,
+          1 - (2 * (e.clientY - rect.top)) / rect.height,
+        ),
+        cam,
+      );
+      const hits = ray.intersectObject(shoe, false);
+      const hit = hits[0];
+      if (!hit || hit.faceIndex == null) return null;
+      const pos = g.getAttribute("position");
+      const idx = g.getIndex();
+      if (!pos || !idx) return null;
+      const base = hit.faceIndex * 3;
+      const i0 = idx.getX(base),
+        i1 = idx.getX(base + 1),
+        i2 = idx.getX(base + 2);
+      va.fromBufferAttribute(pos, i0);
+      vb.fromBufferAttribute(pos, i1);
+      vc.fromBufferAttribute(pos, i2);
+      const local = hit.point.clone().sub(shoe.position);
+      const snapRadius = (0.025 * L) / Math.max(0.4, cam.zoom);
+      const d0 = local.distanceTo(va),
+        d1 = local.distanceTo(vb),
+        d2 = local.distanceTo(vc);
+      const minD = Math.min(d0, d1, d2);
+      if (minD < snapRadius) {
+        if (minD === d0) return { sp: { faceIndex: hit.faceIndex, bary: [1, 0, 0] }, local: va.clone() };
+        if (minD === d1) return { sp: { faceIndex: hit.faceIndex, bary: [0, 1, 0] }, local: vb.clone() };
+        return { sp: { faceIndex: hit.faceIndex, bary: [0, 0, 1] }, local: vc.clone() };
+      }
+      T.Triangle.getBarycoord(local, va, vb, vc, baryOut);
+      return {
+        sp: { faceIndex: hit.faceIndex, bary: [baryOut.x, baryOut.y, baryOut.z] },
+        local,
+      };
+    }
     function start(e: PointerEvent) {
+      if (measureRef.current) {
+        if (e.pointerType === "mouse" && e.button === 0) {
+          pickDown = { x: e.clientX, y: e.clientY };
+        }
+        return;
+      }
       if (
         e.pointerType !== "mouse" ||
         e.button !== 0 ||
@@ -202,6 +385,17 @@ export function ShoeStage({
       );
     }
     function move(e: PointerEvent) {
+      if (measureRef.current && !drag) {
+        const res = hitSurface(e);
+        if (res) {
+          hoverDot.position.copy(res.local);
+          hoverDot.visible = true;
+        } else {
+          hoverDot.visible = false;
+        }
+        draw();
+        return;
+      }
       if (!drag || e.pointerId !== drag.id) return;
       const dx = e.clientX - drag.x,
         dy = e.clientY - drag.y;
@@ -218,6 +412,27 @@ export function ShoeStage({
     }
     function end(e: PointerEvent) {
       if (drag?.id === e.pointerId) drag = undefined;
+    }
+    function pickUp(e: PointerEvent) {
+      if (!measureRef.current || !pickDown || e.button !== 0) return;
+      const moved = Math.hypot(e.clientX - pickDown.x, e.clientY - pickDown.y);
+      pickDown = undefined;
+      if (moved >= 4) return;
+      const res = hitSurface(e);
+      if (!res) return;
+      if (picked.length >= 2) {
+        picked = [res.sp];
+      } else {
+        picked = [...picked, res.sp];
+      }
+      syncMeasure();
+      draw();
+    }
+    function leaveCanvas() {
+      if (hoverDot.visible) {
+        hoverDot.visible = false;
+        draw();
+      }
     }
     function zoom(r: number) {
       cam.zoom = Math.max(
@@ -248,6 +463,8 @@ export function ShoeStage({
     canvas.addEventListener("wheel", wheel, { capture: true, passive: false });
     canvas.addEventListener("pointerdown", start, true);
     canvas.addEventListener("pointermove", move);
+    canvas.addEventListener("pointerup", pickUp);
+    canvas.addEventListener("pointerleave", leaveCanvas);
     canvas.addEventListener("lostpointercapture", end);
     const fit = () => {
       const width = el.clientWidth,
@@ -265,8 +482,16 @@ export function ShoeStage({
     };
     const ro = new ResizeObserver(fit);
     ro.observe(el);
-    actions.current = { look, zoom };
-    live.current = { g, draw, mat, shoe };
+    actions.current = { look, zoom, clearMeasure };
+    live.current = {
+      g,
+      draw,
+      mat,
+      shoe,
+      syncMeasure,
+      hideHover: leaveCanvas,
+    };
+    clearMeasure();
     look("立体");
     fit();
     return () => {
@@ -275,11 +500,18 @@ export function ShoeStage({
       canvas.removeEventListener("wheel", wheel, true);
       canvas.removeEventListener("pointerdown", start, true);
       canvas.removeEventListener("pointermove", move);
+      canvas.removeEventListener("pointerup", pickUp);
+      canvas.removeEventListener("pointerleave", leaveCanvas);
       canvas.removeEventListener("lostpointercapture", end);
       ro.disconnect();
       controls.dispose();
       if (shoe.geometry !== g) shoe.geometry.dispose();
       g.dispose();
+      dotGeo.dispose();
+      dotMat.dispose();
+      hoverMat.dispose();
+      lineGeo.dispose();
+      lineMat.dispose();
       mat.dispose();
       floor.geometry.dispose();
       floor.material.dispose();
@@ -304,7 +536,7 @@ export function ShoeStage({
     }
     g.setAttribute("position", new T.BufferAttribute(positions.slice(), 3));
     g.computeBoundingBox();
-    g.translate(-src.mesh.stats.boundsMm.min[0] - w.L / 2, 0, 0);
+    g.translate(-src.mesh.stats.boundsMm.min[0] * scale - (w.L * scale) / 2, 0, 0);
     g.computeVertexNormals();
     g.computeBoundingSphere();
     const anchors = [
@@ -359,11 +591,17 @@ export function ShoeStage({
     if (src.mesh.stats.triangleCount < 20000) {
       state.shoe.geometry = toCreasedNormals(g, 0.85);
     }
+    state.syncMeasure();
     draw();
-  }, [src, positions, active, wire, w, reference]);
+  }, [src, positions, scale, active, wire, w, reference]);
+  useEffect(() => {
+    if (!measure) live.current?.hideHover();
+  }, [measure]);
   return (
     <div
-      className={zones ? "stage visible" : "stage"}
+      className={
+        (zones ? "stage visible" : "stage") + (measure ? " measuring" : "")
+      }
       ref={host}
       aria-label="三维鞋模，左键拖空白旋转，拖鞋模移动，右键或中键平移，滚轮缩放"
     >
@@ -372,6 +610,7 @@ export function ShoeStage({
           {s}
         </span>
       ))}
+      <span className="measure-badge" data-measure-badge="" />
     </div>
   );
 }

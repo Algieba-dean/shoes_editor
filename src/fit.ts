@@ -96,7 +96,7 @@ export function limits(k: Key, w: Weights) {
     k === "length" ? 0.18 : k === "cup" ? 0.025 : k === "width" ? 0.055 : 0.042;
   return Math.max(0.1, Math.floor(w.L * f * 10) / 10);
 }
-export function deform(src: Source, w: Weights, a: Fit) {
+export function deform(src: Source, w: Weights, a: Fit, scale = 1) {
   const p = src.mesh.positions,
     out = p.slice();
   let lo = Infinity,
@@ -113,8 +113,15 @@ export function deform(src: Source, w: Weights, a: Fit) {
     hi = Math.max(hi, out[i + 1]!);
     top = Math.max(top, out[i + 2]!);
   }
+  if (scale !== 1) {
+    for (let i = 0; i < out.length; i++) out[i] = out[i]! * scale;
+  }
   return {
     positions: out,
-    dimensions: [w.L + a.length, hi - lo, top - src.mesh.stats.boundsMm.min[2]],
+    dimensions: [
+      (w.L + a.length) * scale,
+      (hi - lo) * scale,
+      (top - src.mesh.stats.boundsMm.min[2]) * scale,
+    ],
   };
 }

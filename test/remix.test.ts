@@ -96,3 +96,20 @@ it("blends across a sudden drop in strap height without stepping the surface", a
   expect(out.at(-1)!).toBeGreaterThan(16);
   expect(Math.abs(out.at(-1)! - out.at(-4)!)).toBeLessThan(0.001);
 });
+
+it("uniformly scales positions and dimensions when scale is provided", async () => {
+  const src = editWedge(
+    await initManifold(),
+    parse(await demoFile().arrayBuffer()),
+    { kind: "wedge", diameter: 8, flat: false, reverse: false },
+  );
+  const mask = weights(src);
+  const base = deform(src, mask, zero, 1);
+  const scaled = deform(src, mask, zero, 1.5);
+  expect(scaled.dimensions[0]).toBeCloseTo(base.dimensions[0]! * 1.5);
+  expect(scaled.dimensions[1]).toBeCloseTo(base.dimensions[1]! * 1.5);
+  expect(scaled.dimensions[2]).toBeCloseTo(base.dimensions[2]! * 1.5);
+  expect(scaled.positions[0]).toBeCloseTo(base.positions[0]! * 1.5);
+  expect(scaled.positions[1]).toBeCloseTo(base.positions[1]! * 1.5);
+  expect(scaled.positions[2]).toBeCloseTo(base.positions[2]! * 1.5);
+});

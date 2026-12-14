@@ -20,6 +20,7 @@ import {
   Mouse,
   Check,
   X,
+  Ruler,
 } from "lucide-react";
 import { serializeBinaryStl, type HeelEdit } from "../cad/index.js";
 import {
@@ -33,7 +34,12 @@ import {
   type Fit,
   type Source,
 } from "../fit.js";
-import { ShoeStage, type Camera, type SceneActions } from "./ShoeStage.js";
+import {
+  ShoeStage,
+  type Camera,
+  type MeasureInfo,
+  type SceneActions,
+} from "./ShoeStage.js";
 import { demoFile } from "../demo.js";
 import "./remix.css";
 const defaults: HeelEdit = {
@@ -155,6 +161,90 @@ function Slider({
     </div>
   );
 }
+type EditState = { fit: Fit; scale: number };
+function ScaleSlider({
+  value,
+  onChange,
+  focus,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  focus: (v: boolean) => void;
+}) {
+  const [text, setText] = useState<string>();
+  const pct = Math.round(value * 1000) / 10;
+  const clamp = (p: number) =>
+    Math.round(Math.max(20, Math.min(300, p)) * 10) / 1000;
+  return (
+    <div
+      className="param param-scale"
+      onFocus={() => focus(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) focus(false);
+      }}
+      onPointerEnter={() => focus(true)}
+      onPointerLeave={() => focus(false)}
+    >
+      <div className="param-title">
+        <label htmlFor="scale-pct">等比缩放</label>
+        <div className="amount">
+          <button
+            type="button"
+            aria-label="减小缩放比例"
+            onClick={() => onChange(clamp(pct - 1))}
+          >
+            <Minus />
+          </button>
+          <input
+            id="scale-pct"
+            aria-label="等比缩放比例，百分比"
+            type="text"
+            inputMode="decimal"
+            value={text ?? pct + "%"}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => {
+              const t = e.target.value;
+              setText(t);
+              const n = Number(t.replace(/%/g, "").trim());
+              if (t.trim() && Number.isFinite(n) && n > 0) onChange(clamp(n));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                e.preventDefault();
+                setText(undefined);
+                onChange(clamp(pct + (e.key === "ArrowUp" ? 1 : -1)));
+              }
+            }}
+            onBlur={() => setText(undefined)}
+          />
+          <button
+            type="button"
+            aria-label="增加缩放比例"
+            onClick={() => onChange(clamp(pct + 1))}
+          >
+            <Plus />
+          </button>
+        </div>
+      </div>
+      <input
+        type="range"
+        min={20}
+        max={300}
+        step={1}
+        value={Math.min(300, Math.max(20, Math.round(pct)))}
+        aria-label="等比缩放"
+        onChange={(e) => onChange(clamp(e.target.valueAsNumber))}
+        onDoubleClick={() => onChange(1)}
+        style={
+          {
+            "--v": ((Math.min(300, Math.max(20, pct)) - 20) / 280) * 100 + "%",
+          } as React.CSSProperties
+        }
+      />
+    </div>
+  );
+}
 export function Remix() {
   const job = useRef<Worker | null>(null),
     scene = useRef<SceneActions | null>(null),
@@ -163,35 +253,41 @@ export function Remix() {
   const [doc, setDoc] = useState<Doc>(),
     [draft, setDraft] = useState(defaults),
     [fit, setFit] = useState(zero),
-    [past, setPast] = useState<Fit[]>([]),
-    [future, setFuture] = useState<Fit[]>([]);
+    [scale, setScale] = useState(1),
+    [past, setPast] = useState<EditState[]>([]),
+    [future, setFuture] = useState<EditState[]>([]);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [active, setActive] = useState<Key | null>(null),
+    [scaleFocus, setScaleFocus] = useState(false),
     [drag, setDrag] = useState(false),
     [wire, setWire] = useState(false),
+    [measure, setMeasure] = useState(false),
+    [measureInfo, setMeasureInfo] = useState<MeasureInfo | null>(null),
     [view, setView] = useState<string>("立体"),
     [compare, setCompare] = useState(false);
   const [showZones, setShowZones] = useState(false);
   const undoGroup = useRef({ key: "", time: 0 });
   const dirty = doc && JSON.stringify(draft) !== JSON.stringify(doc.cfg);
-  function reset(values: Fit) {
+  function reset(values: Fit, nextScale = 1) {
     setFit(values);
+    setScale(nextScale);
     setPast([]);
     setFuture([]);
     undoGroup.current.time = 0;
     setCompare(false);
   }
-  function edit(next: Fit, key = "") {
+  function edit(next: Fit, key = "", nextScale = scale) {
     const now = Date.now();
     if (
       !key ||
       key !== undoGroup.current.key ||
       now - undoGroup.current.time > 450
     )
-      setPast((p) => [...p.slice(-49), fit]);
+      setPast((p) => [...p.slice(-49), { fit, scale }]);
     undoGroup.current = { key, time: now };
     setFit(next);
+    setScale(nextScale);
     setFuture([]);
     setCompare(false);
   }
@@ -200,8 +296,9 @@ export function Remix() {
       last = stack.at(-1);
     if (!last) return;
     (back ? setPast : setFuture)(stack.slice(0, -1));
-    (back ? setFuture : setPast)((s) => [...s, fit]);
-    setFit(last);
+    (back ? setFuture : setPast)((s) => [...s, { fit, scale }]);
+    setFit(last.fit);
+    setScale(last.scale);
     setCompare(false);
     undoGroup.current.time = 0;
   }
@@ -216,6 +313,7 @@ export function Remix() {
     sample = false,
     values = zero,
     base?: Source,
+    nextScale = 1,
   ) {
     stop();
     setError("");
@@ -251,9 +349,11 @@ export function Remix() {
         sample,
       });
       setDraft(data.settings);
-      reset(values);
+      reset(values, nextScale);
       setView("立体");
       setWire(false);
+      setMeasure(false);
+      setMeasureInfo(null);
     };
     worker.onerror = () => {
       if (job.current === worker) {
@@ -291,15 +391,20 @@ export function Remix() {
         e.preventDefault();
         input.current?.click();
       }
+      if (e.key === "Escape" && measure) {
+        if (measureInfo) scene.current?.clearMeasure();
+        else setMeasure(false);
+      }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
   const src = compare ? doc?.base : doc?.src;
   const w = useMemo(() => src && weights(src), [src]);
+  const activeScale = compare ? 1 : scale;
   const out = useMemo(
-    () => src && w && deform(src, w, compare ? zero : fit),
-    [src, w, compare, fit],
+    () => src && w && deform(src, w, compare ? zero : fit, activeScale),
+    [src, w, compare, fit, activeScale],
   );
   const stem = doc?.file.name.replace(/\.stl$/i, "") + "-edit";
   function exportModel() {
@@ -319,6 +424,7 @@ export function Remix() {
             size: doc.file.size,
             settings: doc.cfg,
             fit,
+            scale,
           },
           null,
           2,
@@ -337,12 +443,20 @@ export function Remix() {
         !a.settings
       )
         throw Error();
+      const nextScale =
+        typeof a.scale === "number" &&
+        Number.isFinite(a.scale) &&
+        a.scale >= 0.2 &&
+        a.scale <= 3
+          ? a.scale
+          : 1;
       load(
         doc.file,
         { ...defaults, ...a.settings },
         doc.sample,
         a.schema === "shoe-edit/v2" ? a.fit : zero,
         doc.base,
+        nextScale,
       );
     } catch {
       setError("参数与原件不匹配。请先打开保存参数时使用的 STL。");
@@ -458,10 +572,13 @@ export function Remix() {
               reference={doc!.src}
               w={w}
               positions={out.positions}
+              scale={activeScale}
               active={compare ? null : active}
               wire={wire}
+              measure={measure && !compare}
               actions={scene}
               onRotate={() => setView("")}
+              onMeasure={setMeasureInfo}
               onError={() =>
                 setError("浏览器无法启动 WebGL，请开启硬件加速后重试。")
               }
@@ -523,6 +640,15 @@ export function Remix() {
             >
               <Layers2 />
             </button>
+            <button
+              title="两点测距"
+              aria-label="两点测距"
+              aria-pressed={measure}
+              disabled={compare}
+              onClick={() => setMeasure(!measure)}
+            >
+              <Ruler />
+            </button>
             <hr />
             <button
               title="放大"
@@ -543,11 +669,50 @@ export function Remix() {
             className="compare"
             disabled={!doc || busy}
             aria-pressed={compare}
-            onClick={() => setCompare(!compare)}
+            onClick={() => {
+              if (!compare) setMeasure(false);
+              setCompare(!compare);
+            }}
           >
             <ArrowLeftRight />
             {compare ? "返回改款" : "对照原件"}
           </button>
+          {(measure || measureInfo) && !compare && (
+            <div className="measure-panel">
+              <Ruler />
+              {!measureInfo && <span>点击模型表面选择起点</span>}
+              {measureInfo?.count === 1 && <span>点击模型表面选择终点</span>}
+              {measureInfo?.count === 2 && (
+                <div className="measure-readout">
+                  <strong>{measureInfo.distance.toFixed(2)} mm</strong>
+                  <span>
+                    ΔX {measureInfo.dx.toFixed(2)} · ΔY{" "}
+                    {measureInfo.dy.toFixed(2)} · ΔZ {measureInfo.dz.toFixed(2)}
+                  </span>
+                </div>
+              )}
+              {measureInfo && (
+                <button
+                  type="button"
+                  title="清除测量点"
+                  aria-label="清除测量点"
+                  onClick={() => scene.current?.clearMeasure()}
+                >
+                  清除
+                </button>
+              )}
+              {measure && (
+                <button
+                  type="button"
+                  title="退出测距"
+                  aria-label="退出测距"
+                  onClick={() => setMeasure(false)}
+                >
+                  <X />
+                </button>
+              )}
+            </div>
+          )}
           {doc?.sample && (
             <p className="drop-tip">将 STL 拖入画布，替换示例鞋</p>
           )}
@@ -584,17 +749,26 @@ export function Remix() {
               尺寸调整
             </h2>
             <button
-              onClick={() => edit(zero)}
-              disabled={!keys.some((k) => fit[k]) || busy}
+              onClick={() => edit(zero, "", 1)}
+              disabled={(!keys.some((k) => fit[k]) && scale === 1) || busy}
             >
               <RotateCcw />
               重置尺寸
             </button>
           </div>
           <p className="note">
-            {active ? names[active] : "相对当前鞋模的调整量，单位 mm"}
+            {scaleFocus
+              ? "等比例缩放整个鞋模，同步影响导出尺寸"
+              : active
+                ? names[active]
+                : "相对当前鞋模的调整量，单位 mm"}
           </p>
           <fieldset disabled={!doc || busy || compare}>
+            <ScaleSlider
+              value={scale}
+              onChange={(v) => edit(fit, "scale", v)}
+              focus={setScaleFocus}
+            />
             {w &&
               keys.map((k) => (
                 <Slider
