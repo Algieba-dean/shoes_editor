@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Plan, type size } from "../sizing";
 import "./size.css";
 // A stable interval prevents the thumb from chasing the pointer as geometry changes.
@@ -6,6 +6,7 @@ function LiveValue({
   label,
   value,
   axis = false,
+  baseline,
   activate,
   apply,
   restore,
@@ -13,6 +14,7 @@ function LiveValue({
   label: string;
   value: number;
   axis?: boolean;
+  baseline: boolean;
   activate: () => void;
   apply: (v: number, group: string) => void;
   restore: (group: string) => void;
@@ -20,6 +22,10 @@ function LiveValue({
   const [draft, setDraft] = useState<string | null>(null);
   const session = useRef({ start: value, id: "", restore, changed: false });
   const [center, setCenter] = useState(value);
+  // Reset the scale as well as the displayed value when the edit is cleared.
+  useEffect(() => {
+    if (baseline) setCenter(value);
+  }, [baseline, value]);
   const span = (v: number) => v * (axis ? 0.8 : 0.4);
   const mid =
     Math.abs(value - center) > span(center) + (axis ? 1 : 0.011)
@@ -84,7 +90,7 @@ function LiveValue({
           if (invalid && session.current.changed)
             session.current.restore(session.current.id);
           setDraft(null);
-          if (mid !== center) setCenter(mid);
+          if (!invalid && session.current.changed && mid !== center) setCenter(mid);
         }}
       />
       {invalid && (
@@ -106,10 +112,6 @@ function LiveValue({
         onPointerDown={() => {
           begin();
           setCenter(mid);
-        }}
-        onPointerUp={(e) => {
-          const v = e.currentTarget.valueAsNumber;
-          if (Math.abs(v - mid) >= span(mid) * 0.98) setCenter(v);
         }}
         onFocus={activate}
         onKeyDown={(e) => {
@@ -153,6 +155,7 @@ export function SizePanel({
       <LiveValue
         key={k}
         label={label}
+        baseline={plan.targets[k] == null}
         value={plan.targets[k] ?? v}
         activate={() => select(k)}
         restore={(group) => change(plan, group)}
@@ -182,6 +185,7 @@ export function SizePanel({
             <LiveValue
               label={s}
               axis
+              baseline={plan.axes.every(v=>v===1) && Object.keys(plan.targets).length===0}
               value={plan.axes[i]! * 100}
               activate={() => select("")}
               restore={(group) => change(plan, group)}
