@@ -1,0 +1,81 @@
+.sizing {
+  font-size: 13px;
+  color: #473e36;
+  padding-bottom: 16px;
+}
+.sizing .sizeTitle,
+.sizing .axes,
+.sizing .cut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sizing .sizeTitle {
+  margin: 14px 0 7px;
+  font-weight: 600;
+}
+.sizing .axes label {
+  display: grid;
+  gap: 5px;
+}
+.sizing input[type="number"],
+.sizing select {
+  border: 1px solid #d8d1c6;
+  background: #fff;
+  border-radius: 5px;
+  width: 80px;
+  padding: 5px;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.sizing input:focus {
+  outline: 2px solid #b65338;
+}
+.sizing table {
+  width: 100%;
+  text-align: right;
+}
+.sizing th {
+  font-weight: 400;
+  color: #60574f;
+}
+.sizing th:first-child {
+  text-align: left;
+}
+.sizing small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.5;
+  color: #71665a;
+  font-size: 12px;
+}
+.sizing .cut input {
+  flex: 1;
+  accent-color: #a74228;
+}
+.sizing button {
+  font-size: 12px;
+}
+.stage .gauge {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.gauge text {
+  fill: #822d16;
+  stroke: #fff;
+  paint-order: stroke;
+  stroke-width: 4px;
+  font: bold 14px sans-serif;
+  text-anchor: middle;
+}
+.gauge line {
+  stroke: #f66339;
+  stroke-width: 3;
+  stroke-linecap: round;
+}

@@ -21,7 +21,11 @@ type SurfacePoint = {
   faceIndex: number;
   bary: [number, number, number];
 };
-function evalSurfacePoint(g: T.BufferGeometry, pt: SurfacePoint, out: T.Vector3) {
+function evalSurfacePoint(
+  g: T.BufferGeometry,
+  pt: SurfacePoint,
+  out: T.Vector3,
+) {
   const pos = g.getAttribute("position");
   const idx = g.getIndex();
   if (!pos || !idx) return false;
@@ -39,6 +43,8 @@ function evalSurfacePoint(g: T.BufferGeometry, pt: SurfacePoint, out: T.Vector3)
   return true;
 }
 export function ShoeStage({
+  boundary,
+  gauge,
   zones,
   reference,
   src,
@@ -53,6 +59,8 @@ export function ShoeStage({
   onMeasure,
   onError,
 }: {
+  boundary?: { end: string; move: (v: number) => void };
+  gauge?: import("../sizing").Gauge;
   zones: boolean;
   reference: Source;
   src: Source;
@@ -67,6 +75,9 @@ export function ShoeStage({
   onMeasure?: (info: MeasureInfo | null) => void;
   onError: () => void;
 }) {
+  const grab = useRef<{ x: number; y: number } | null>(null);
+  const guide = useRef(gauge);
+  guide.current = gauge;
   const host = useRef<HTMLDivElement>(null);
   const measureRef = useRef(measure);
   measureRef.current = measure;
@@ -240,8 +251,8 @@ export function ShoeStage({
     controls.mouseButtons.RIGHT = T.MOUSE.PAN;
     controls.enableZoom = true;
     controls.zoomToCursor = false;
-    controls.minZoom = 0.42;
-    controls.maxZoom = 6;
+    controls.minZoom = 0.1;
+    controls.maxZoom = 24;
     const draw = () => {
       const coords = g.getAttribute("position");
       if (!coords) return;
@@ -250,6 +261,46 @@ export function ShoeStage({
       dotB.scale.setScalar(markerScale);
       hoverDot.scale.setScalar(markerScale * 0.85);
       renderer.render(scene, cam);
+      const mark = guide.current,
+        svg = el.querySelector<SVGSVGElement>(".gauge");
+      if (mark && svg) {
+        const project = (v: number[]) => {
+          const p = new T.Vector3().fromArray(v).add(shoe.position);
+          p.x -= (g.boundingBox!.max.x - g.boundingBox!.min.x) / 2;
+          p.project(cam);
+          return {
+            x: ((1 + p.x) * el.clientWidth) / 2,
+            y: ((1 - p.y) * el.clientHeight) / 2,
+          };
+        };
+        const a = project(mark.a),
+          b = project(mark.b);
+        const handle = svg.querySelector("circle");
+        if (handle) {
+          const end = handle.dataset.end === "a" ? a : b;
+          handle.setAttribute("cx", String(end.x));
+          handle.setAttribute("cy", String(end.y));
+          const start = project([0, 0, 0]),
+            finish = project([
+              g.boundingBox!.max.x - g.boundingBox!.min.x,
+              0,
+              0,
+            ]);
+          handle.dataset.dx = String(finish.x - start.x);
+          handle.dataset.dy = String(finish.y - start.y);
+        }
+        const line = svg.querySelector("line")!,
+          text = svg.querySelector("text")!;
+        for (const [key, v] of Object.entries({
+          x1: a.x,
+          x2: b.x,
+          y1: a.y,
+          y2: b.y,
+        }))
+          line.setAttribute(key, String(v));
+        text.setAttribute("x", String((a.x + b.x) / 2));
+        text.setAttribute("y", String((a.y + b.y) / 2 - 10));
+      }
       el.querySelectorAll<HTMLElement>("[data-mark]").forEach((label) => {
         const idx = Number(label.dataset.mark);
         if (!Number.isInteger(idx) || idx >= coords.count) return;
@@ -284,10 +335,22 @@ export function ShoeStage({
         俯视: [0, -0.001, 5],
         后视: [-5, 0, 0],
       }[view];
+      const bounds = g.boundingBox;
+      const ratio = bounds
+        ? Math.max(
+            (bounds.max.x - bounds.min.x) / L,
+            bounds.max.z / H,
+            (bounds.max.y - bounds.min.y) / L,
+          )
+        : 1;
+      center.z = (bounds?.max.z ?? H) * 0.45;
       cam.position.fromArray(point).multiplyScalar(L).add(center);
       shoe.position.set(0, 0, 0);
       controls.target.copy(center);
-      cam.zoom = 1;
+      cam.zoom = Math.min(
+        controls.maxZoom,
+        Math.max(controls.minZoom, 1 / ratio),
+      );
       cam.updateProjectionMatrix();
       controls.update();
       grid.visible = view === "立体";
@@ -306,7 +369,9 @@ export function ShoeStage({
       vb = new T.Vector3(),
       vc = new T.Vector3(),
       baryOut = new T.Vector3();
-    function hitSurface(e: PointerEvent): { sp: SurfacePoint; local: T.Vector3 } | null {
+    function hitSurface(
+      e: PointerEvent,
+    ): { sp: SurfacePoint; local: T.Vector3 } | null {
       const rect = canvas.getBoundingClientRect();
       ray.setFromCamera(
         new T.Vector2(
@@ -335,13 +400,27 @@ export function ShoeStage({
         d2 = local.distanceTo(vc);
       const minD = Math.min(d0, d1, d2);
       if (minD < snapRadius) {
-        if (minD === d0) return { sp: { faceIndex: hit.faceIndex, bary: [1, 0, 0] }, local: va.clone() };
-        if (minD === d1) return { sp: { faceIndex: hit.faceIndex, bary: [0, 1, 0] }, local: vb.clone() };
-        return { sp: { faceIndex: hit.faceIndex, bary: [0, 0, 1] }, local: vc.clone() };
+        if (minD === d0)
+          return {
+            sp: { faceIndex: hit.faceIndex, bary: [1, 0, 0] },
+            local: va.clone(),
+          };
+        if (minD === d1)
+          return {
+            sp: { faceIndex: hit.faceIndex, bary: [0, 1, 0] },
+            local: vb.clone(),
+          };
+        return {
+          sp: { faceIndex: hit.faceIndex, bary: [0, 0, 1] },
+          local: vc.clone(),
+        };
       }
       T.Triangle.getBarycoord(local, va, vb, vc, baryOut);
       return {
-        sp: { faceIndex: hit.faceIndex, bary: [baryOut.x, baryOut.y, baryOut.z] },
+        sp: {
+          faceIndex: hit.faceIndex,
+          bary: [baryOut.x, baryOut.y, baryOut.z],
+        },
         local,
       };
     }
@@ -536,7 +615,11 @@ export function ShoeStage({
     }
     g.setAttribute("position", new T.BufferAttribute(positions.slice(), 3));
     g.computeBoundingBox();
-    g.translate(-src.mesh.stats.boundsMm.min[0] * scale - (w.L * scale) / 2, 0, 0);
+    g.translate(
+      -src.mesh.stats.boundsMm.min[0] * scale - (w.L * scale) / 2,
+      0,
+      0,
+    );
     g.computeVertexNormals();
     g.computeBoundingSphere();
     const anchors = [
@@ -597,6 +680,9 @@ export function ShoeStage({
   useEffect(() => {
     if (!measure) live.current?.hideHover();
   }, [measure]);
+  useEffect(() => {
+    live.current?.draw();
+  }, [gauge]);
   return (
     <div
       className={
@@ -610,6 +696,48 @@ export function ShoeStage({
           {s}
         </span>
       ))}
+      {gauge && (
+        <svg className="gauge">
+          <line />
+          {boundary && (
+            <circle
+              data-end={boundary.end}
+              r="8"
+              fill="#b24024"
+              stroke="white"
+              strokeWidth="2"
+              style={{
+                pointerEvents: "all",
+                cursor: "ew-resize",
+                touchAction: "none",
+              }}
+              onPointerDown={(e) => {
+                grab.current = { x: e.clientX, y: e.clientY };
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onLostPointerCapture={() => {
+                grab.current = null;
+              }}
+              onPointerMove={(e) => {
+                if (!grab.current) return;
+                const dx = Number(e.currentTarget.dataset.dx),
+                  dy = Number(e.currentTarget.dataset.dy),
+                  den = dx * dx + dy * dy;
+                if (den < 900) return;
+                const delta =
+                  ((e.clientX - grab.current.x) * dx +
+                    (e.clientY - grab.current.y) * dy) /
+                  den;
+                if (Math.abs(delta) > 0.002) {
+                  grab.current = { x: e.clientX, y: e.clientY };
+                  boundary.move(delta);
+                }
+              }}
+            />
+          )}
+          <text>{gauge.value.toFixed(2)} mm</text>
+        </svg>
+      )}
       <span className="measure-badge" data-measure-badge="" />
     </div>
   );

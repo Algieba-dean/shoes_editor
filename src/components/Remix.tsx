@@ -1,3 +1,5 @@
+import { blank, size, type Plan, validPlan, verify } from "../sizing";
+import { SizePanel } from "./SizePanel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Undo2,
@@ -161,7 +163,7 @@ function Slider({
     </div>
   );
 }
-type EditState = { fit: Fit; scale: number };
+type EditState = { plan: Plan; fit: Fit; scale: number };
 function ScaleSlider({
   value,
   onChange,
@@ -252,6 +254,9 @@ export function Remix() {
     params = useRef<HTMLInputElement>(null);
   const [doc, setDoc] = useState<Doc>(),
     [draft, setDraft] = useState(defaults),
+    [plan, setPlan] = useState(blank),
+    [selected, select] = useState(""),
+    [fine, setFine] = useState(false),
     [fit, setFit] = useState(zero),
     [scale, setScale] = useState(1),
     [past, setPast] = useState<EditState[]>([]),
@@ -277,15 +282,16 @@ export function Remix() {
     undoGroup.current.time = 0;
     setCompare(false);
   }
-  function edit(next: Fit, key = "", nextScale = scale) {
+  function edit(next: Fit, key = "", nextScale = scale, nextPlan = plan) {
     const now = Date.now();
     if (
       !key ||
       key !== undoGroup.current.key ||
       now - undoGroup.current.time > 450
     )
-      setPast((p) => [...p.slice(-49), { fit, scale }]);
+      setPast((p) => [...p.slice(-49), { fit, scale, plan }]);
     undoGroup.current = { key, time: now };
+    setPlan(nextPlan);
     setFit(next);
     setScale(nextScale);
     setFuture([]);
@@ -296,7 +302,8 @@ export function Remix() {
       last = stack.at(-1);
     if (!last) return;
     (back ? setPast : setFuture)(stack.slice(0, -1));
-    (back ? setFuture : setPast)((s) => [...s, { fit, scale }]);
+    (back ? setFuture : setPast)((s) => [...s, { fit, scale, plan }]);
+    setPlan(last.plan);
     setFit(last.fit);
     setScale(last.scale);
     setCompare(false);
@@ -314,6 +321,7 @@ export function Remix() {
     values = zero,
     base?: Source,
     nextScale = 1,
+    nextPlan = blank,
   ) {
     stop();
     setError("");
@@ -350,6 +358,8 @@ export function Remix() {
       });
       setDraft(data.settings);
       reset(values, nextScale);
+      setPlan(nextPlan);
+      select("");
       setView("立体");
       setWire(false);
       setMeasure(false);
@@ -402,24 +412,38 @@ export function Remix() {
   const src = compare ? doc?.base : doc?.src;
   const w = useMemo(() => src && weights(src), [src]);
   const activeScale = compare ? 1 : scale;
-  const out = useMemo(
+  const raw = useMemo(
     () => src && w && deform(src, w, compare ? zero : fit, activeScale),
     [src, w, compare, fit, activeScale],
   );
   const stem = doc?.file.name.replace(/\.stl$/i, "") + "-edit";
+  const out = useMemo(
+    () =>
+      src &&
+      raw &&
+      size(src, raw.positions, compare ? blank : plan, activeScale),
+    [src, raw, compare, plan, activeScale],
+  );
   function exportModel() {
     if (!doc || !out || compare || dirty || busy) return;
-    save(
-      serializeBinaryStl({ ...doc.src.mesh, positions: out.positions }),
-      stem + ".stl",
-    );
+    const bytes = serializeBinaryStl({
+      ...doc.src.mesh,
+      positions: out.positions,
+    });
+    const problem = verify(bytes, out);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    save(bytes, stem + ".stl");
   }
   function saveRecipe() {
     if (doc)
       save(
         JSON.stringify(
           {
-            schema: "shoe-edit/v2",
+            schema: "shoe-edit/v3",
+            plan,
             source: doc.file.name,
             size: doc.file.size,
             settings: doc.cfg,
@@ -437,7 +461,8 @@ export function Remix() {
     try {
       const a = JSON.parse(await f.text());
       if (
-        !["shoe-edit/v1", "shoe-edit/v2"].includes(a.schema) ||
+        (a.schema === "shoe-edit/v3" && !validPlan(a.plan)) ||
+        !["shoe-edit/v1", "shoe-edit/v2", "shoe-edit/v3"].includes(a.schema) ||
         a.source !== doc.file.name ||
         a.size !== doc.file.size ||
         !a.settings
@@ -454,9 +479,10 @@ export function Remix() {
         doc.file,
         { ...defaults, ...a.settings },
         doc.sample,
-        a.schema === "shoe-edit/v2" ? a.fit : zero,
+        a.schema !== "shoe-edit/v1" ? a.fit : zero,
         doc.base,
         nextScale,
+        a.schema === "shoe-edit/v3" ? a.plan : blank,
       );
     } catch {
       setError("参数与原件不匹配。请先打开保存参数时使用的 STL。");
@@ -572,7 +598,29 @@ export function Remix() {
               reference={doc!.src}
               w={w}
               positions={out.positions}
-              scale={activeScale}
+              boundary={
+                selected === "l0" || selected === "l2"
+                  ? {
+                      end: selected === "l0" ? "b" : "a",
+                      move: (delta) => {
+                        const j = selected === "l0" ? 0 : 1;
+                        const value = Math.max(
+                          j ? 0.45 : 0.15,
+                          Math.min(j ? 0.8 : 0.4, out.cuts[j]! + delta),
+                        );
+                        edit(fit, "cut" + j, scale, {
+                          ...plan,
+                          targets: {},
+                          cuts: out.cuts.map((v, i) => (i === j ? value : v)),
+                        });
+                      },
+                    }
+                  : undefined
+              }
+              scale={out.dimensions[0]! / w.L}
+              gauge={
+                !measure && !compare && !fine ? out.gauges[selected] : undefined
+              }
               active={compare ? null : active}
               wire={wire}
               measure={measure && !compare}
@@ -749,37 +797,57 @@ export function Remix() {
               尺寸调整
             </h2>
             <button
-              onClick={() => edit(zero, "", 1)}
-              disabled={(!keys.some((k) => fit[k]) && scale === 1) || busy}
+              onClick={() => edit(zero, "", 1, blank)}
+              disabled={
+                (!keys.some((k) => fit[k]) && scale === 1 && plan === blank) ||
+                busy
+              }
             >
               <RotateCcw />
               重置尺寸
             </button>
           </div>
           <p className="note">
-            {scaleFocus
-              ? "等比例缩放整个鞋模，同步影响导出尺寸"
-              : active
-                ? names[active]
-                : "相对当前鞋模的调整量，单位 mm"}
+            {!fine
+              ? "输入目标毫米值，按回车确认。点击数值查看标线。"
+              : scaleFocus
+                ? "等比例缩放整个鞋模，同步影响导出尺寸"
+                : active
+                  ? names[active]
+                  : "相对当前鞋模的调整量，单位 mm"}
           </p>
           <fieldset disabled={!doc || busy || compare}>
-            <ScaleSlider
-              value={scale}
-              onChange={(v) => edit(fit, "scale", v)}
-              focus={setScaleFocus}
-            />
-            {w &&
-              keys.map((k) => (
-                <Slider
-                  key={k}
-                  id={k}
-                  value={fit[k]}
-                  bound={limits(k, w)}
-                  onChange={(v) => edit({ ...fit, [k]: v }, k)}
-                  focus={setActive}
+            <button className="compareMode" onClick={() => setFine(!fine)}>
+              {fine ? "返回目标尺寸" : "切换到原版微调"}
+            </button>
+            {!fine && out && (
+              <SizePanel
+                model={out}
+                plan={plan}
+                select={select}
+                change={(v, k) => edit(fit, k, scale, v)}
+              />
+            )}
+            {fine && (
+              <>
+                <ScaleSlider
+                  value={scale}
+                  onChange={(v) => edit(fit, "scale", v)}
+                  focus={setScaleFocus}
                 />
-              ))}
+                {w &&
+                  keys.map((k) => (
+                    <Slider
+                      key={k}
+                      id={k}
+                      value={fit[k]}
+                      bound={limits(k, w)}
+                      onChange={(v) => edit({ ...fit, [k]: v }, k)}
+                      focus={setActive}
+                    />
+                  ))}
+              </>
+            )}
           </fieldset>
           {doc && (
             <div className="direction">
@@ -799,6 +867,8 @@ export function Remix() {
                     doc.sample,
                     fit,
                     doc.base,
+                    scale,
+                    blank,
                   )
                 }
               >
@@ -948,7 +1018,16 @@ export function Remix() {
                   <button
                     className="primary"
                     onClick={() =>
-                      doc && load(doc.file, draft, doc.sample, fit, doc.base)
+                      doc &&
+                      load(
+                        doc.file,
+                        draft,
+                        doc.sample,
+                        fit,
+                        doc.base,
+                        scale,
+                        plan,
+                      )
                     }
                   >
                     <Check />
