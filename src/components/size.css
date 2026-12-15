@@ -15,7 +15,7 @@
   margin: 14px 0 7px;
   font-weight: 600;
 }
-.sizing .axes label {
+.sizing .axes > div {
   display: grid;
   gap: 5px;
 }
@@ -78,4 +78,55 @@
   stroke: #f66339;
   stroke-width: 3;
   stroke-linecap: round;
+}
+
+.sizing .liveValue {
+  display: inline-grid;
+  gap: 1px;
+  width: 86px;
+  vertical-align: middle;
+}
+.sizing .liveValue input[type="number"] {
+  width: 100%;
+  text-align: right;
+}
+.sizing .liveValue input[type="range"],
+.sizing .cut input[type="range"] {
+  background: linear-gradient(#ccc3b6, #ccc3b6) center / 100% 3px no-repeat;
+  height: 21px;
+  touch-action: none;
+}
+.sizing .liveValue:focus-within input[type="number"] {
+  border-color: var(--accent);
+  background: #fff6ef;
+}
+.sizing .liveValue input[type="range"]:focus:not(:focus-visible) {
+  outline: none;
+}
+.sizing .liveValue small {
+  color: #a53519;
+  margin: 0;
+  font-size: 11px;
+}
+.sizing .liveValue input[aria-invalid="true"] {
+  outline: 2px solid #a53519;
+}
+.sizing td {
+  padding: 2px 0;
+}
+.sizing .sizeTitle {
+  margin-top: 10px;
+}
+
+.sizing .liveValue {
+  position: relative;
+}
+.sizing .liveValue small {
+  position: absolute;
+  top: 30px;
+  right: 0;
+  white-space: nowrap;
+  background: var(--paper);
+  pointer-events: none;
+  z-index: 1;
 }

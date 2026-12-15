@@ -1,6 +1,139 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type Plan, type size } from "../sizing";
 import "./size.css";
+// A stable interval prevents the thumb from chasing the pointer as geometry changes.
+function LiveValue({
+  label,
+  value,
+  axis = false,
+  activate,
+  apply,
+  restore,
+}: {
+  label: string;
+  value: number;
+  axis?: boolean;
+  activate: () => void;
+  apply: (v: number, group: string) => void;
+  restore: (group: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const session = useRef({ start: value, id: "", restore, changed: false });
+  const [center, setCenter] = useState(value);
+  const span = (v: number) => Math.max(axis ? 10 : 0.3, v * (axis ? 0.5 : 0.2));
+  const mid =
+    Math.abs(value - center) > span(center) + (axis ? 1 : 0.011)
+      ? value
+      : center;
+  const min = Math.max(
+    axis ? 5 : 0.1,
+    Math.floor((mid - span(mid)) * 100) / 100,
+  );
+  const max = Math.min(
+    axis ? 800 : 9999,
+    Math.ceil((mid + span(mid)) * 100) / 100,
+  );
+  const begin = () => {
+    activate();
+    session.current = {
+      start: value,
+      id: "live:" + performance.now() + ":" + label,
+      restore,
+      changed: false,
+    };
+  };
+  const valid = (v: number) =>
+    Number.isFinite(v) &&
+    (axis
+      ? v >= 5 && v <= 800
+      : v >= 0.1 &&
+        v >= session.current.start * 0.5 &&
+        v <= session.current.start * 1.6 &&
+        v < 10000);
+  const update = (v: number) => {
+    if (!valid(v) || v === value) return;
+    session.current.changed = true;
+    apply(v, session.current.id);
+  };
+  const invalid = draft !== null && !valid(Number(draft));
+  return (
+    <span className="liveValue">
+      <input
+        type="number"
+        step={axis ? 1 : 0.01}
+        aria-label={label}
+        value={draft ?? +value.toFixed(2)}
+        aria-invalid={invalid}
+        onFocus={(e) => {
+          begin();
+          e.currentTarget.select();
+        }}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          update(e.target.valueAsNumber);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            if (session.current.changed)
+              session.current.restore(session.current.id);
+            session.current.changed = false;
+            e.currentTarget.blur();
+          } else if (e.key === "Enter" && !invalid) e.currentTarget.blur();
+        }}
+        onBlur={() => {
+          if (invalid && session.current.changed)
+            session.current.restore(session.current.id);
+          setDraft(null);
+          if (mid !== center) setCenter(mid);
+        }}
+      />
+      {invalid && (
+        <small>
+          {axis
+            ? "5–800%"
+            : Math.max(0.1, session.current.start * 0.5).toFixed(2) +
+              "–" +
+              (session.current.start * 1.6).toFixed(2)}
+        </small>
+      )}
+      <input
+        type="range"
+        aria-label={"拖动调整" + label}
+        min={min}
+        max={max}
+        step="any"
+        value={value}
+        onPointerDown={() => {
+          begin();
+          setCenter(mid);
+        }}
+        onPointerUp={(e) => {
+          const v = e.currentTarget.valueAsNumber;
+          if (Math.abs(v - mid) >= span(mid) * 0.98) setCenter(v);
+        }}
+        onFocus={activate}
+        onKeyDown={(e) => {
+          if (!e.repeat) begin();
+          const sign = ["ArrowRight", "ArrowUp"].includes(e.key)
+            ? 1
+            : ["ArrowLeft", "ArrowDown"].includes(e.key)
+              ? -1
+              : 0;
+          if (sign) {
+            e.preventDefault();
+            update(
+              +(value + sign * (axis ? 1 : e.shiftKey ? 0.1 : 0.01)).toFixed(2),
+            );
+          }
+        }}
+        onChange={(e) => {
+          const n = e.target.valueAsNumber;
+          update(axis ? Math.round(n) : Math.round(n * 100) / 100);
+        }}
+      />
+    </span>
+  );
+}
 export function SizePanel({
   model,
   plan,
@@ -16,38 +149,16 @@ export function SizePanel({
   const { gauges: g, cuts } = model;
   function field(k: string, label: string, v?: number) {
     if (v == null) return <span title="截面无有效边界">—</span>;
-    const n = plan.targets[k] ?? v;
     return (
-      <input
-        key={k + n}
-        aria-label={label}
-        title={label + " · 当前 " + v.toFixed(2) + " mm"}
-        type="number"
-        step=".1"
-        min=".1"
-        defaultValue={+n.toFixed(2)}
-        onFocus={() => select(k)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-        onBlur={(e) => {
-          const input = e.currentTarget,
-            value = input.valueAsNumber;
-          if (value === +n.toFixed(2)) return;
-          if (
-            !Number.isFinite(value) ||
-            value < 0.1 ||
-            value < v * 0.5 ||
-            value > v * 1.6
-          ) {
-            input.value = String(+n.toFixed(2));
-            input.setCustomValidity("单次调整范围为当前尺寸的 50% 到 160%");
-            input.reportValidity();
-            input.setCustomValidity("");
-            return;
-          }
-          change({ ...plan, targets: { ...plan.targets, [k]: value } }, k);
-        }}
+      <LiveValue
+        key={k}
+        label={label}
+        value={plan.targets[k] ?? v}
+        activate={() => select(k)}
+        restore={(group) => change(plan, group)}
+        apply={(value, group) =>
+          change({ ...plan, targets: { ...plan.targets, [k]: value } }, group)
+        }
       />
     );
   }
@@ -66,33 +177,28 @@ export function SizePanel({
       </div>
       <div className="axes">
         {["纵长 X", "横宽 Y", "高度 Z"].map((s, i) => (
-          <label key={s}>
+          <div key={s}>
             {s}
-            <input
-              type="number"
-              step="1"
-              key={plan.axes[i]}
-              defaultValue={+(plan.axes[i]! * 100).toFixed(2)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-              onBlur={(e) => {
-                const v = e.currentTarget.valueAsNumber / 100;
-                if (v >= 0.05 && v <= 8 && v !== plan.axes[i])
-                  change(
-                    {
-                      ...plan,
-                      axes: plan.axes.map((x, j) =>
-                        locked || i === j ? v : x,
-                      ),
-                      targets: {},
-                    },
-                    "axis" + i,
-                  );
-                else e.currentTarget.value = String(plan.axes[i]! * 100);
-              }}
+            <LiveValue
+              label={s}
+              axis
+              value={plan.axes[i]! * 100}
+              activate={() => select("")}
+              restore={(group) => change(plan, group)}
+              apply={(v, group) =>
+                change(
+                  {
+                    ...plan,
+                    axes: plan.axes.map((x, j) =>
+                      locked || i === j ? v / 100 : x,
+                    ),
+                    targets: {},
+                  },
+                  group,
+                )
+              }
             />
-          </label>
+          </div>
         ))}
       </div>
       <small>

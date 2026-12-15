@@ -287,7 +287,7 @@ export function Remix() {
     if (
       !key ||
       key !== undoGroup.current.key ||
-      now - undoGroup.current.time > 450
+      (!key.startsWith("live:") && now - undoGroup.current.time > 450)
     )
       setPast((p) => [...p.slice(-49), { fit, scale, plan }]);
     undoGroup.current = { key, time: now };
@@ -392,7 +392,8 @@ export function Remix() {
   }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof HTMLInputElement && e.target.type !== "range")
+        return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         undo(!e.shiftKey);
@@ -809,7 +810,7 @@ export function Remix() {
           </div>
           <p className="note">
             {!fine
-              ? "输入目标毫米值，按回车确认。点击数值查看标线。"
+              ? "拖动滑杆或输入数值，模型同步更新。Esc 取消输入。"
               : scaleFocus
                 ? "等比例缩放整个鞋模，同步影响导出尺寸"
                 : active
@@ -822,6 +823,7 @@ export function Remix() {
             </button>
             {!fine && out && (
               <SizePanel
+                key={doc?.file.name}
                 model={out}
                 plan={plan}
                 select={select}
