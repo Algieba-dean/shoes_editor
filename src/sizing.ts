@@ -259,7 +259,7 @@ export function validPlan(p: Plan) {
     typeof p.inside === "boolean" &&
     Array.isArray(p.axes) &&
     p.axes.length === 3 &&
-    p.axes.every((x) => Number.isFinite(x) && x >= 0.05 && x <= 8) &&
+    p.axes.every((x) => Number.isFinite(x) && x >= 0.02 && x <= 12) &&
     (!p.cuts ||
       (Array.isArray(p.cuts) &&
         p.cuts.length === 2 &&

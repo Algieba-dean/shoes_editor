@@ -20,17 +20,17 @@ function LiveValue({
   const [draft, setDraft] = useState<string | null>(null);
   const session = useRef({ start: value, id: "", restore, changed: false });
   const [center, setCenter] = useState(value);
-  const span = (v: number) => Math.max(axis ? 10 : 0.3, v * (axis ? 0.5 : 0.2));
+  const span = (v: number) => v * (axis ? 0.8 : 0.4);
   const mid =
     Math.abs(value - center) > span(center) + (axis ? 1 : 0.011)
       ? value
       : center;
   const min = Math.max(
-    axis ? 5 : 0.1,
+    axis ? 2 : 0.1,
     Math.floor((mid - span(mid)) * 100) / 100,
   );
   const max = Math.min(
-    axis ? 800 : 9999,
+    axis ? 1200 : 9999,
     Math.ceil((mid + span(mid)) * 100) / 100,
   );
   const begin = () => {
@@ -45,10 +45,10 @@ function LiveValue({
   const valid = (v: number) =>
     Number.isFinite(v) &&
     (axis
-      ? v >= 5 && v <= 800
+      ? v >= 2 && v <= 1200
       : v >= 0.1 &&
-        v >= session.current.start * 0.5 &&
-        v <= session.current.start * 1.6 &&
+        v >= session.current.start * 0.25 &&
+        v <= session.current.start * 2.5 &&
         v < 10000);
   const update = (v: number) => {
     if (!valid(v) || v === value) return;
@@ -90,10 +90,10 @@ function LiveValue({
       {invalid && (
         <small>
           {axis
-            ? "5–800%"
-            : Math.max(0.1, session.current.start * 0.5).toFixed(2) +
+            ? "2–1200%"
+            : Math.max(0.1, session.current.start * 0.25).toFixed(2) +
               "–" +
-              (session.current.start * 1.6).toFixed(2)}
+              (session.current.start * 2.5).toFixed(2)}
         </small>
       )}
       <input
